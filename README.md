@@ -328,13 +328,21 @@ The integration test runs Ansible to verify the group graph, inheritance, and lo
 
 ## Creating a release
 
-Create an annotated `vMAJOR.MINOR.PATCH` tag on a tested commit on `master`. Write the release notes in the tag message and push the tag to GitHub.
+Choose an unused `vMAJOR.MINOR.PATCH` version and a tested commit on `master`. Create the tag with `git tag -a` and write the release notes in the editor it opens. The example tags the current tip of `origin/master`.
 
 ```sh
-git switch master
-git pull --ff-only
-git tag -a v1.0.1 -m 'Describe the changes in this release.'
-git push origin v1.0.1
+version=v1.0.3
+git fetch origin
+git log -1 --oneline origin/master
+git tag -a "$version" origin/master
+git cat-file -t "$version"  # Expect: tag
+git push origin "refs/tags/$version"
 ```
 
-GitHub Actions tests and builds static Linux binaries on native amd64 and arm64 runners. After both jobs pass, it publishes the archives, their SHA-256 checksums, and build attestations. The release body comes from the annotated tag.
+Pushing the tag starts the **Build and release** workflow. GitHub Actions tests and builds static Linux binaries on native amd64 and arm64 runners, attests both archives, and creates the GitHub release using the tag message as the release notes. The publish job requires an annotated tag.
+
+After the workflow succeeds, verify that the release lists both Linux archives and `SHA256SUMS`.
+
+```sh
+gh release view "$version" --repo sunfoxcz/hostdb
+```

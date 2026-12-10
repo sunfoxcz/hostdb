@@ -28,3 +28,8 @@ make build
 ```
 
 Run `go test -v ./tests -run TestAnsibleIntegration` for targeted Ansible checks. The tests skip when the required tools or local SSH environment are unavailable. Use `make bench` for changes that affect lookups, inventory generation, or CLI startup.
+
+## Releases
+
+- Choose an unused `vMAJOR.MINOR.PATCH` version and a tested commit on `master`. Use `git tag -a` and put the release notes in the tag message. Check that `git cat-file -t "$version"` prints `tag` before pushing the tag.
+- Let the **Build and release** workflow create the GitHub release from the pushed tag. Verify that the publish job succeeds and that the release contains both Linux archives and `SHA256SUMS`. See [Creating a release](README.md#creating-a-release) for the commands.
