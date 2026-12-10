@@ -113,6 +113,41 @@ func (q Queries) Link(ctx context.Context, group, member string, child, add bool
 	return changed(r, err, fmt.Sprintf("relationship %q → %q", group, member))
 }
 
+// MoveHost moves a direct membership and reports whether the destination already contained the host.
+func (s *Store) MoveHost(ctx context.Context, host, from, to string) (bool, error) {
+	if from == to {
+		return false, errors.New("source and destination groups must differ")
+	}
+	var alreadyMember bool
+	err := s.Transaction(ctx, func(q Queries) error {
+		h, err := q.Host(ctx, host)
+		if err != nil {
+			return err
+		}
+		source, err := q.Group(ctx, from)
+		if err != nil {
+			return err
+		}
+		destination, err := q.Group(ctx, to)
+		if err != nil {
+			return err
+		}
+		r, err := q.db.ExecContext(ctx, `INSERT INTO host_groups(host_id, group_id) VALUES (?, ?)
+			ON CONFLICT(host_id, group_id) DO NOTHING`, h.ID, destination.ID)
+		if err != nil {
+			return fmt.Errorf("link %q to %q: %w", host, to, err)
+		}
+		inserted, err := r.RowsAffected()
+		if err != nil {
+			return err
+		}
+		alreadyMember = inserted == 0
+		r, err = q.db.ExecContext(ctx, "DELETE FROM host_groups WHERE host_id=? AND group_id=?", h.ID, source.ID)
+		return changed(r, err, fmt.Sprintf("direct membership of host %q in group %q", host, from))
+	})
+	return err == nil && alreadyMember, err
+}
+
 func scanPair(r *sql.Rows) (p Pair, err error) {
 	err = r.Scan(&p.First, &p.Second)
 	return

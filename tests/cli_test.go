@@ -407,6 +407,68 @@ func TestCLIHostListGroup(t *testing.T) {
 	assertContains(t, runCLI("__completeNoDesc", "host", "list", "--group", "un"), "ungrouped")
 }
 
+func TestCLIGroupHostMove(t *testing.T) {
+	dir, _, cli := fixture(t)
+	runCLI := func(args ...string) string { return mustRun(t, dir, cli, args...) }
+	assertHosts := func(group string, want ...string) {
+		t.Helper()
+		var result struct{ Hosts []string }
+		out := runCLI("group", "show", group, "--format", "json")
+		need(t, json.Unmarshal([]byte(out), &result))
+		if !reflect.DeepEqual(result.Hosts, want) {
+			t.Fatalf("direct members of %q: got %v, want %v", group, result.Hosts, want)
+		}
+	}
+	runCLI("init")
+	runCLI("host", "add", "app-server")
+	for _, group := range []string{"blue", "green", "spare"} {
+		runCLI("group", "add", group)
+	}
+	runCLI("group", "host", "add", "blue", "app-server")
+
+	out, stderr, err := run(t, dir, cli, "group", "host", "move", "app-server", "blue", "green")
+	if err != nil || out != "" || stderr != "" {
+		t.Fatalf("expected a silent move, got stdout %q, stderr %q, error %v", out, stderr, err)
+	}
+	assertHosts("blue")
+	assertHosts("green", "app-server")
+
+	for _, tc := range []struct {
+		from, to, message string
+	}{
+		{"blue", "spare", `direct membership of host "app-server" in group "blue" not found`},
+		{"green", "missing", `group "missing" not found`},
+		{"green", "green", "source and destination groups must differ"},
+	} {
+		_, stderr, err := run(t, dir, cli, "group", "host", "move", "app-server", tc.from, tc.to)
+		if err == nil {
+			t.Fatalf("expected move from %q to %q to fail", tc.from, tc.to)
+		}
+		assertContains(t, stderr, tc.message)
+	}
+	assertHosts("spare")
+	assertHosts("green", "app-server")
+
+	_, stderr, err = run(t, dir, cli, "group", "host", "add", "green", "app-server")
+	if err == nil {
+		t.Fatal("expected adding a duplicate membership to fail")
+	}
+	assertContains(t, stderr, "UNIQUE")
+	assertHosts("green", "app-server")
+
+	runCLI("group", "host", "add", "blue", "app-server")
+	out, stderr, err = run(t, dir, cli, "group", "host", "move", "app-server", "blue", "green")
+	if err != nil || out != "" {
+		t.Fatalf("expected a successful move, got stdout %q, stderr %q, error %v", out, stderr, err)
+	}
+	assertContains(t, stderr, `Warning: host "app-server" is already a direct member of group "green".`, `Removed it from group "blue".`)
+	assertHosts("blue")
+	assertHosts("green", "app-server")
+	assertContains(t, runCLI("__completeNoDesc", "group", "host", "move", "app"), "app-server")
+	assertContains(t, runCLI("__completeNoDesc", "group", "host", "move", "app-server", "bl"), "blue")
+	assertContains(t, runCLI("__completeNoDesc", "group", "host", "move", "app-server", "blue", "gr"), "green")
+}
+
 func TestGroupNameConflicts(t *testing.T) {
 	dir, _, cli := fixture(t)
 	runCLI := func(args ...string) string { return mustRun(t, dir, cli, args...) }

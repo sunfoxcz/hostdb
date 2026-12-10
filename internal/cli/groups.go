@@ -159,5 +159,25 @@ func (a *app) groupLinks(child bool) *cobra.Command {
 		a.positional(cmd, "groups", completion)
 		root.AddCommand(cmd)
 	}
+	if !child {
+		move := command("move HOST FROM_GROUP TO_GROUP", "Move a direct host membership between groups", cobra.ExactArgs(3), a.moveGroupHost)
+		a.positional(move, "all-hosts", "groups", "groups")
+		root.AddCommand(move)
+	}
 	return root
+}
+
+func (a *app) moveGroupHost(cmd *cobra.Command, args []string) error {
+	ctx := cmd.Context()
+	host, from, to := args[0], args[1], args[2]
+	return a.withDB(ctx, store.Write, func(s *store.Store) error {
+		alreadyMember, err := s.MoveHost(ctx, host, from, to)
+		if err != nil {
+			return err
+		}
+		if alreadyMember {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: host %q is already a direct member of group %q. Removed it from group %q.\n", host, to, from)
+		}
+		return nil
+	})
 }

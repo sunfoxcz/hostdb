@@ -150,9 +150,12 @@ hostdb group tree php
 hostdb group tree ubuntu
 hostdb host list --group php --format names
 hostdb host list --group ungrouped
+hostdb group host move app-server ubuntu24 ubuntu26
 ```
 
 A group can have multiple parents, and a host can be a direct member of multiple groups. Both `php56` and `php` target `web01`. `group show` lists direct relationships, and `group tree` shows the hierarchy. The tree expands shared branches on their first occurrence. Use `group host remove GROUP HOST` and `group child remove PARENT CHILD` to remove relationships. SQLite rejects cycles and duplicate relationships.
+
+`group host move HOST FROM_GROUP TO_GROUP` moves a direct membership between two distinct groups in one transaction. If the host is already a direct member of the destination, the command removes the source membership and prints a warning to stderr. If the source membership is missing, the command fails and leaves memberships unchanged.
 
 `host list --group NAME` includes direct members and members of descendant groups. Each host is listed once, including disabled hosts. `--group all` lists every host, and `--group ungrouped` lists hosts with no group memberships. The filter works with table, JSON, and name output.
 
