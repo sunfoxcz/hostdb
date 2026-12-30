@@ -28,6 +28,7 @@ func TestAnsibleIntegration(t *testing.T) {
 	t.Setenv("PATH", filepath.Dir(cli)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("ANSIBLE_CONFIG", filepath.Join(dir, "ansible.cfg"))
 	t.Setenv("ANSIBLE_NOCOLOR", "true")
+	t.Setenv("ANSIBLE_CALLBACK_RESULT_FORMAT", "json")
 	t.Setenv("ANSIBLE_LOCAL_TEMP", filepath.Join(dir, "ansible-tmp"))
 	t.Setenv("ANSIBLE_INVENTORY_ENABLED", "script")
 	t.Setenv("ANSIBLE_SSH_ARGS", "-o ControlMaster=no")
@@ -51,12 +52,13 @@ func TestAnsibleIntegration(t *testing.T) {
 	runCLI("host", "add", "app-server", "--hostname", "192.0.2.1", "--ssh-alias", "app-ssh", "--user", "unusable")
 	runCLI("host", "add", "bare")
 	runCLI("host", "add", "inactive", "--disabled")
-	for _, name := range []string{"php", "php56", "backup"} {
+	for _, name := range []string{"php", "legacy_php", "backup"} {
 		runCLI("group", "add", name)
 	}
-	runCLI("group", "child", "add", "php", "php56")
-	runCLI("group", "child", "add", "backup", "php56")
-	runCLI("group", "host", "add", "php56", "app-server")
+	runCLI("group", "child", "add", "php", "legacy_php")
+	runCLI("group", "child", "add", "backup", "legacy_php")
+	runCLI("group", "host", "add", "legacy_php", "app-server")
+	runCLI("group", "rename", "legacy_php", "php56")
 	rawList := runCLI("inventory", "--list")
 	if strings.Contains(rawList, "php_version") {
 		t.Fatalf("hostdb unexpectedly loaded group_vars: %s", rawList)

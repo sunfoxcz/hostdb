@@ -407,6 +407,49 @@ func TestCLIHostListGroup(t *testing.T) {
 	assertContains(t, runCLI("__completeNoDesc", "host", "list", "--group", "un"), "ungrouped")
 }
 
+func TestCLIGroupRename(t *testing.T) {
+	dir, _, cli := fixture(t)
+	runCLI := func(args ...string) string { return mustRun(t, dir, cli, args...) }
+	runCLI("init")
+	runCLI("host", "add", "app-server")
+	runCLI("group", "add", "production")
+	runCLI("group", "add", "blue", "--description", "Application servers")
+	runCLI("group", "add", "workers")
+	runCLI("group", "child", "add", "production", "blue")
+	runCLI("group", "child", "add", "blue", "workers")
+	runCLI("group", "host", "add", "blue", "app-server")
+	before := runCLI("group", "show", "blue", "--format", "json")
+
+	for _, tc := range []struct {
+		from, to, message string
+	}{
+		{"missing", "green", `group "missing" not found`},
+		{"blue", "workers", "UNIQUE constraint failed: groups.name"},
+		{"blue", "bad name", "invalid or reserved Ansible group name"},
+		{"blue", "all", "invalid or reserved Ansible group name"},
+		{"blue", "ungrouped", "invalid or reserved Ansible group name"},
+		{"blue", "_meta", "invalid or reserved Ansible group name"},
+	} {
+		out, stderr, err := run(t, dir, cli, "group", "rename", tc.from, tc.to)
+		if err == nil || out != "" || !strings.Contains(stderr, tc.message) {
+			t.Errorf("rename %q to %q: got stdout %q, stderr %q, error %v", tc.from, tc.to, out, stderr, err)
+		}
+	}
+	if got := runCLI("group", "show", "blue", "--format", "json"); got != before {
+		t.Fatalf("rejected rename changed group: %s", got)
+	}
+
+	assertContains(t, runCLI("__completeNoDesc", "group", "rename", "bl"), "blue")
+	runCLI("group", "rename", "blue", "green")
+	if got := runCLI("group", "show", "green", "--format", "json"); got != strings.Replace(before, `"blue"`, `"green"`, 1) {
+		t.Fatalf("unexpected group after rename: %s", got)
+	}
+	if got := runCLI("group", "list", "--format", "names"); got != "green\nproduction\nworkers\n" {
+		t.Fatalf("unexpected group names after rename: %q", got)
+	}
+	runCLI("check", "--database-only")
+}
+
 func TestCLIGroupHostMove(t *testing.T) {
 	dir, _, cli := fixture(t)
 	runCLI := func(args ...string) string { return mustRun(t, dir, cli, args...) }
@@ -490,6 +533,8 @@ func TestGroupNameConflicts(t *testing.T) {
 		{[]string{"host", "add", "new-node", "--ssh-alias", "db_servers"}, "SSH alias already used as group name"},
 		{[]string{"group", "add", "db-node"}, "group name already used as canonical host name"},
 		{[]string{"group", "add", "db-ssh"}, "group name already used as SSH alias"},
+		{[]string{"group", "rename", "db_servers", "db-node"}, "group name already used as canonical host name"},
+		{[]string{"group", "rename", "db_servers", "db-ssh"}, "group name already used as SSH alias"},
 		{[]string{"import", "ansible-ini", ini}, "host name already used as group name"},
 		{[]string{"import", "ssh-config", ssh}, "SSH alias already used as group name"},
 		{[]string{"import", "ssh-config", ssh, "--dry-run"}, "SSH alias already used as group name"},

@@ -151,9 +151,12 @@ hostdb group tree ubuntu
 hostdb host list --group php --format names
 hostdb host list --group ungrouped
 hostdb group host move app-server ubuntu24 ubuntu26
+hostdb group rename ubuntu20 ubuntu_20_04
 ```
 
 A group can have multiple parents, and a host can be a direct member of multiple groups. Both `php56` and `php` target `web01`. `group show` lists direct relationships, and `group tree` shows the hierarchy. The tree expands shared branches on their first occurrence. Use `group host remove GROUP HOST` and `group child remove PARENT CHILD` to remove relationships. SQLite rejects cycles and duplicate relationships.
+
+`group rename OLD NEW` preserves the group's description, members, parents, and children. The new name must pass the same checks as `group add` and cannot match another group, a canonical host name, or an SSH alias. Rename any corresponding `group_vars` file or directory and update playbook references separately.
 
 `group host move HOST FROM_GROUP TO_GROUP` moves a direct membership between two distinct groups in one transaction. If the host is already a direct member of the destination, the command removes the source membership and prints a warning to stderr. If the source membership is missing, the command fails and leaves memberships unchanged.
 
@@ -305,7 +308,7 @@ The backup includes the saved automatic sync path. If you run the restored datab
 | `ssh -G` reports a different user, address, or port | Check the `Include` placement and block order described in [OpenSSH](#openssh), then run `hostdb check`. |
 | OpenSSH rejects an algorithm or directive | `hostdb check` reports the host name and the OpenSSH error. Availability depends on the installed client and its cryptographic libraries. |
 | Ansible falls back to implicit localhost | Verify that the wrapper is executable, `hostdb` is on `PATH`, and `ansible-inventory -i ./inventory-hostdb --graph` uses the intended database. |
-| Ansible warns about a host and group with the same name | Run `hostdb check --database-only` to find existing collisions. Use `hostdb host rename OLD NEW` to resolve a canonical name collision and update the matching `host_vars` and playbook references. Use `hostdb host alias remove HOST ALIAS` to resolve an alias collision. |
+| Ansible warns about a host and group with the same name | Run `hostdb check --database-only` to find existing collisions. Rename the group with `hostdb group rename OLD NEW` or the host with `hostdb host rename OLD NEW`. Update the corresponding `group_vars` or `host_vars` and playbook references. To remove a conflicting alias, use `hostdb host alias remove HOST ALIAS`. |
 | Inventory variables are missing | Check the variable files alongside the inventory source, verify that names match exactly, and inspect `ansible-inventory --host NAME`. |
 | Ansible targets the wrong host | Check `ansible-inventory --host NAME` and the connection plugin settings. `ansible NAME -m ping -vvvv` opens a connection and prints the details. |
 

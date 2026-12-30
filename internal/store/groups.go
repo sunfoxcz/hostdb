@@ -76,6 +76,17 @@ func (q Queries) DescribeGroup(ctx context.Context, name, description string) er
 	return changed(r, err, fmt.Sprintf("group %q", name))
 }
 
+func (q Queries) RenameGroup(ctx context.Context, name, newName string) error {
+	if err := GroupName(newName); err != nil {
+		return err
+	}
+	r, err := q.db.ExecContext(ctx, "UPDATE groups SET name=? WHERE name=?", newName, name)
+	if err != nil {
+		return fmt.Errorf("rename group %q to %q: %w", name, newName, err)
+	}
+	return changed(r, nil, fmt.Sprintf("group %q", name))
+}
+
 func (q Queries) RemoveGroup(ctx context.Context, name string) error {
 	r, err := q.db.ExecContext(ctx, "DELETE FROM groups WHERE name=?", name)
 	return changed(r, err, fmt.Sprintf("group %q", name))

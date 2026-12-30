@@ -25,6 +25,12 @@ func (a *app) groupCommands() *cobra.Command {
 			return q.DescribeGroup(cmd.Context(), args[0], args[1])
 		})
 	})
+	rename := command("rename OLD NEW", "Rename a group and keep its members and relationships", cobra.ExactArgs(2), func(cmd *cobra.Command, args []string) error {
+		ctx := cmd.Context()
+		return a.mutate(ctx, false, func(q store.Queries) error {
+			return q.RenameGroup(ctx, args[0], args[1])
+		})
+	})
 	remove := command("remove NAME", "Delete a group and its relationships", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
 		return a.mutate(cmd.Context(), false, func(q store.Queries) error {
 			return q.RemoveGroup(cmd.Context(), args[0])
@@ -87,10 +93,10 @@ func (a *app) groupCommands() *cobra.Command {
 	})
 	show.Flags().StringVar(&showFormat, "format", "text", "Output format (text, json)")
 	tree := command("tree NAME", "Show the hierarchy under a group", cobra.ExactArgs(1), a.groupTree)
-	for _, cmd := range []*cobra.Command{set, remove, show, tree} {
+	for _, cmd := range []*cobra.Command{set, rename, remove, show, tree} {
 		a.positional(cmd, "groups")
 	}
-	root.AddCommand(add, set, remove, list, show, tree, a.groupLinks(false), a.groupLinks(true))
+	root.AddCommand(add, set, rename, remove, list, show, tree, a.groupLinks(false), a.groupLinks(true))
 	return root
 }
 
