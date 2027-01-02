@@ -139,4 +139,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             "hostdb-$GITHUB_REF_NAME-linux-amd64.tar.gz" \
             "hostdb-$GITHUB_REF_NAME-linux-arm64.tar.gz" SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "hostdb $GITHUB_REF_NAME" --notes-file "$notes"
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$notes"
