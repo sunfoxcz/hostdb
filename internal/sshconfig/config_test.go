@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"hostdb/internal/store"
@@ -95,17 +94,33 @@ func TestSyncAtomicAndPrivate(t *testing.T) {
 	}
 }
 
-func TestCheckDoesNotEvaluateMatch(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config")
-	if err := os.WriteFile(path, []byte("Match exec \"touch "+filepath.Join(dir, "ran")+"\"\n    User wrong\n"), 0600); err != nil {
-		t.Fatal(err)
+func TestSafeMatch(t *testing.T) {
+	for _, tc := range []struct {
+		value, want string
+		err         error
+	}{
+		{"all", "Match all", nil},
+		{"final all", "Match final all", nil},
+		{"host=app-* user=deploy", "Match host=app-* user=deploy", nil},
+		{`host "*.example.org,!dev.example.org" !user admin # comment`, "Match host *.example.org,!dev.example.org !user admin", nil},
+		{"originalhost app-* localuser deploy", "Match originalhost app-* localuser deploy", nil},
+		{"host exec", "Match host exec", nil},
+		{`exec "true"`, "", errMatchExec},
+		{`host=app-* !exec="true"`, "", errMatchExec},
+		{`host * !ExEc "true"`, "", errMatchExec},
+		{`user deploy "exec" true`, "", errMatchExec},
+		{`host "app exec true"`, "", errUnsupportedMatch},
+		{`host app\ exec true`, "", errUnsupportedMatch},
+		{"unknown value", "", errUnsupportedMatch},
+	} {
+		got, err := safeMatch(tc.value)
+		if got != tc.want || err != tc.err {
+			t.Errorf("safeMatch(%q) = %q, %v; want %q, %v", tc.value, got, err, tc.want, tc.err)
+		}
 	}
-	snapshot := configSnapshot{dir: dir, base: dir, copies: map[string]string{}, visiting: map[string]bool{}}
-	if _, err := snapshot.copy(path); err == nil || !strings.Contains(err.Error(), "Match section") {
-		t.Fatalf("unsafe Match was accepted: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "ran")); !os.IsNotExist(err) {
-		t.Fatalf("unexpected command side effect: %v", err)
+	for _, value := range []string{"", "host", "exec", "user deploy host", "all host *", `host "app`} {
+		if _, err := safeMatch(value); err == nil || err == errUnsupportedMatch {
+			t.Errorf("expected a syntax error for Match %q, got %v", value, err)
+		}
 	}
 }

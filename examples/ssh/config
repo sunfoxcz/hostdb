@@ -1,0 +1,8 @@
+# Place the generated settings before any Host or Match blocks.
+Include ~/.ssh/config.d/hostdb.generated
+
+Match host *.example.com user deploy
+    ServerAliveInterval 30
+
+Match all
+    ServerAliveCountMax 3

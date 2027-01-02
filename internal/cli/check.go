@@ -29,7 +29,7 @@ func (a *app) checkCommand() *cobra.Command {
 			ssh := checkTools(&tools)
 			configTable := checkTable{title: "SSH configuration"}
 			if err != nil {
-				configTable.add("Configuration", "SKIP", "Database settings are unavailable")
+				configTable.skip("Configuration", "Database settings are unavailable")
 			} else {
 				checkSSH(cmd.Context(), &configTable, ssh, config)
 			}
@@ -102,7 +102,7 @@ func checkTools(table *checkTable) string {
 	for _, tool := range []string{"ansible", "ansible-inventory"} {
 		path, err := exec.LookPath(tool)
 		if err != nil {
-			table.add(tool, "SKIP", "Optional tool is not on PATH")
+			table.skip(tool, "Optional tool is not on PATH")
 		} else {
 			table.record(tool, path, nil)
 		}
@@ -129,9 +129,9 @@ func checkSSH(ctx context.Context, table *checkTable, ssh string, config sshChec
 	if filepath.Dir(config.generated) != filepath.Dir(manual) {
 		table.permissions("Generated config directory", filepath.Dir(config.generated))
 	}
-	sshconfig.Check(ctx, ssh, manual, config.generated, config.hosts, table.record)
+	sshconfig.Check(ctx, ssh, manual, config.generated, config.hosts, table.record, table.skip)
 	if ssh == "" {
-		table.add("Effective settings", "SKIP", "OpenSSH is unavailable")
+		table.skip("Effective settings", "OpenSSH is unavailable")
 	}
 }
 
@@ -149,6 +149,10 @@ func (t *checkTable) add(name, status, detail string) {
 	t.rows = append(t.rows, checkRow{name, status, detail})
 }
 
+func (t *checkTable) skip(name, detail string) {
+	t.add(name, "SKIP", detail)
+}
+
 func (t *checkTable) record(name, detail string, err error) {
 	if err != nil {
 		t.failed = true
@@ -162,7 +166,7 @@ func (t *checkTable) permissions(name, path string) {
 	info, err := os.Stat(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		t.add(name, "SKIP", fmt.Sprintf("%q does not exist", path))
+		t.skip(name, fmt.Sprintf("%q does not exist", path))
 	case err != nil:
 		t.record(name, "", err)
 	case info.Mode().Perm()&0022 != 0:

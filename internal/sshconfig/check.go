@@ -19,7 +19,7 @@ import (
 	"hostdb/internal/store"
 )
 
-func Check(ctx context.Context, ssh, manual, generated string, hosts []store.Host, report func(check, detail string, err error)) {
+func Check(ctx context.Context, ssh, manual, generated string, hosts []store.Host, report func(check, detail string, err error), skip func(check, detail string)) {
 	want, err := Generate(hosts)
 	if err != nil {
 		report("Generated config", "", err)
@@ -41,12 +41,19 @@ func Check(ctx context.Context, ssh, manual, generated string, hosts []store.Hos
 		copies: map[string]string{}, visiting: map[string]bool{},
 	}
 	userConfig, err := snapshot.copy(manual)
-	if err != nil {
-		report("Include", "", fmt.Errorf("cannot safely evaluate user SSH config %q: %w", manual, err))
-	} else if !snapshot.included {
-		report("Include", "", fmt.Errorf("no Include for %q found in %q", generated, manual))
-	} else {
+	switch {
+	case err != nil:
+		report("Include", "", err)
+	case snapshot.included:
 		report("Include", "Found in "+manual, nil)
+	case snapshot.unresolvedInclude != "":
+		skip("Include", snapshot.unresolvedInclude)
+	default:
+		report("Include", "", fmt.Errorf("no Include for %q found in %q", generated, manual))
+	}
+	if snapshot.skipReason != "" {
+		skip("Effective settings", snapshot.skipReason)
+		userConfig = ""
 	}
 
 	baseline := filepath.Join(dir, "host.conf")
@@ -189,16 +196,73 @@ func differentOptions(h store.Host, expected, actual map[string][]string) []stri
 	return differences
 }
 
-// Snapshot the user's Include tree with rewritten paths. Match conditions are
-// deliberately refused because OpenSSH can execute their commands even with -G.
+// Snapshot the user's Include tree with rewritten paths. Keep checking
+// Includes even when we cannot evaluate the full configuration with ssh -G.
 type configSnapshot struct {
 	dir, base, generated string
 	copies               map[string]string
 	visiting             map[string]bool
 	included             bool
+	skipReason           string
+	unresolvedInclude    string
 }
 
-var configKeyword = regexp.MustCompile("^[A-Za-z][A-Za-z0-9]*$")
+func (s *configSnapshot) skipEvaluation(reason string) {
+	if s.skipReason == "" {
+		s.skipReason = reason
+	}
+}
+
+var (
+	configKeyword       = regexp.MustCompile("^[A-Za-z][A-Za-z0-9]*$")
+	matchPattern        = regexp.MustCompile(`^[a-zA-Z0-9_.*?!,:/@%+-]+$`)
+	errMatchExec        = errors.New("Match exec can run local commands during ssh -G")
+	errUnsupportedMatch = errors.New("cannot safely evaluate this Match condition")
+)
+
+// Rebuild Match from simple tokens so OpenSSH cannot interpret quoting or
+// escapes differently and turn part of an argument into an exec condition.
+func safeMatch(value string) (string, error) {
+	words, err := configtext.Words(value, false)
+	if err != nil {
+		return "", err
+	}
+	if len(words) == 0 {
+		return "", errors.New("empty Match condition")
+	}
+	for i := 0; i < len(words); i++ {
+		key, pattern, attached := strings.Cut(words[i], "=")
+		criterion := strings.ToLower(strings.TrimPrefix(key, "!"))
+		switch criterion {
+		case "exec":
+			if !attached && i+1 == len(words) {
+				return "", errors.New("missing argument for Match exec")
+			}
+			return "", errMatchExec
+		case "all", "canonical", "final":
+			if attached {
+				return "", errUnsupportedMatch
+			}
+			if criterion == "all" && (i != len(words)-1 || i > 1) {
+				return "", errors.New("invalid combination of Match all with other criteria")
+			}
+		case "host", "originalhost", "user", "localuser", "tagged", "localnetwork", "command", "sessiontype", "version":
+			if !attached {
+				i++
+				if i == len(words) {
+					return "", fmt.Errorf("missing argument for Match %s", criterion)
+				}
+				pattern = words[i]
+			}
+			if !matchPattern.MatchString(pattern) {
+				return "", errUnsupportedMatch
+			}
+		default:
+			return "", errUnsupportedMatch
+		}
+	}
+	return "Match " + strings.Join(words, " "), nil
+}
 
 func readConfig(path string) ([]byte, error) {
 	info, err := os.Stat(path)
@@ -246,38 +310,50 @@ func (s *configSnapshot) copy(path string) (string, error) {
 	var out strings.Builder
 	scan := bufio.NewScanner(bytes.NewReader(data))
 	scan.Buffer(make([]byte, 4096), 1024*1024)
-	for scan.Scan() {
+	for lineNo := 1; scan.Scan(); lineNo++ {
 		line := scan.Text()
 		// Reject ambiguous input before handing it to a different parser.
 		if strings.ContainsAny(line, "\x00\r\v\f") {
-			return "", fmt.Errorf("unexpected control character in %q", path)
+			return "", fmt.Errorf("%s:%d: unexpected control character", path, lineNo)
 		}
 		key, value := Directive(line)
 		if key != "" && !configKeyword.MatchString(key) {
-			return "", fmt.Errorf("cannot safely interpret an SSH keyword in %q", path)
+			return "", fmt.Errorf("%s:%d: cannot safely interpret an SSH keyword", path, lineNo)
 		}
 		switch strings.ToLower(key) {
 		case "match":
-			return "", fmt.Errorf("Match section in %q can execute commands during ssh -G", path)
+			match, err := safeMatch(value)
+			if err == errMatchExec || err == errUnsupportedMatch {
+				s.skipEvaluation(fmt.Sprintf("%s:%d: %s", path, lineNo, err))
+				continue
+			}
+			if err != nil {
+				return "", fmt.Errorf("%s:%d: %w", path, lineNo, err)
+			}
+			out.WriteString(match)
+			out.WriteByte('\n')
 		case "include":
 			words, err := configtext.Words(value, false)
 			if err != nil {
-				return "", err
+				return "", fmt.Errorf("%s:%d: %w", path, lineNo, err)
 			}
 			if len(words) == 0 {
-				return "", fmt.Errorf("empty Include in %q", path)
+				return "", fmt.Errorf("%s:%d: empty Include", path, lineNo)
 			}
 			for _, pattern := range words {
+				if strings.ContainsAny(pattern, "%$") || strings.HasPrefix(pattern, "~") && !strings.HasPrefix(pattern, "~/") {
+					s.unresolvedInclude = fmt.Sprintf("%s:%d: cannot inspect Include expansion %q", path, lineNo, pattern)
+					s.skipEvaluation(s.unresolvedInclude)
+					continue
+				}
 				if strings.HasPrefix(pattern, "~/") {
 					pattern = filepath.Join(filepath.Dir(s.base), pattern[2:])
-				} else if strings.ContainsAny(pattern, "%$") || strings.HasPrefix(pattern, "~") {
-					return "", fmt.Errorf("cannot inspect Include expansion %q", pattern)
 				} else if !filepath.IsAbs(pattern) {
 					pattern = filepath.Join(s.base, pattern)
 				}
 				matches, err := filepath.Glob(pattern)
 				if err != nil {
-					return "", err
+					return "", fmt.Errorf("%s:%d: %w", path, lineNo, err)
 				}
 				for _, name := range matches {
 					if name == s.generated {

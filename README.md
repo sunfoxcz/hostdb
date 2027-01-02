@@ -316,7 +316,9 @@ The backup includes the saved automatic sync path. If you run the restored datab
 
 `hostdb check` prints separate tables for the database, installed tools, and user-level SSH configuration. It checks SQLite integrity, foreign keys, record formats, name collisions, group cycles, file permissions, and whether the generated SSH config is current and takes effect. Failed checks produce a nonzero exit status. Ansible tools are optional. Use `hostdb check --database-only` when you only need to check SQLite and its contents.
 
-For SSH checks, hostdb runs `ssh -G` on a safe copy of the user configuration without opening a connection. If it encounters a `Match` block or an unsupported `Include` path expansion, it reports the limitation and checks the generated blocks individually.
+For SSH checks, hostdb runs `ssh -G` on a temporary copy of the user configuration without opening a connection. OpenSSH evaluates simple conditions such as `Match host`, `Match user`, and `Match all`. See the [example SSH configuration](examples/ssh/config).
+
+`Match exec` can run local commands even during `ssh -G`. If hostdb encounters it, a condition it cannot safely reproduce, or an unsupported `Include` expansion, it marks **Effective settings** as `SKIP` and reports the source file and line. It still checks the generated blocks individually and looks for the generated file in the `Include` tree. A missing include is a failure unless an unresolved path prevents verification. Skipped checks alone do not cause a nonzero exit status.
 
 ## Tests and performance
 

@@ -216,6 +216,57 @@ func TestCLICheckReport(t *testing.T) {
 	mustRun(t, dir, cli, "check", "--database-only")
 }
 
+func TestCLICheckSSHMatch(t *testing.T) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("OpenSSH is not installed")
+	}
+	dir, _, cli := fixture(t)
+	mustRun(t, dir, cli, "init")
+	mustRun(t, dir, cli, "host", "add", "app-server", "--ssh-alias", "app-alt")
+	mustRun(t, dir, cli, "ssh", "sync")
+	manual := filepath.Join(dir, ".ssh", "config")
+	rules := filepath.Join(dir, ".ssh", "rules.conf")
+	writeFile(t, manual, "Include rules.conf\nInclude config.d/hostdb.generated\n", 0600)
+	writeFile(t, rules, "Match host db-* user *\n    Port 2222\nMatch all\n", 0600)
+	assertContains(t, mustRun(t, dir, cli, "check"), "2 canonical names and aliases match")
+
+	writeFile(t, rules, "Match host app-alt\n    Port 2222\n", 0600)
+	out, _, err := run(t, dir, cli, "check")
+	if err == nil {
+		t.Fatal("check missed an override in a matching block")
+	}
+	assertContains(t, out, "FAIL", `"app-alt" differs from the generated config for port`)
+
+	marker := filepath.Join(dir, "ran")
+	writeFile(t, rules, "# conditional settings\nMatch host * exec \"touch "+marker+"\"\n    Port 2222\n", 0600)
+	out = mustRun(t, dir, cli, "check")
+	assertContains(t, strings.Join(strings.Fields(out), " "), "Include OK", "Effective settings SKIP "+rules+":2: Match exec")
+	if strings.Contains(out, "Matching names") || strings.Contains(out, "touch") {
+		t.Fatalf("check evaluated a skipped configuration or printed the command: %s", out)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("unexpected command side effect: %v", err)
+	}
+
+	writeFile(t, manual, "Include rules.conf\n", 0600)
+	out, _, err = run(t, dir, cli, "check")
+	if err == nil {
+		t.Fatal("Match exec hid a missing Include")
+	}
+	assertContains(t, out, "no Include for", rules+":2: Match exec")
+
+	writeFile(t, manual, "Include config.d/%h\n", 0600)
+	out = mustRun(t, dir, cli, "check")
+	assertContains(t, strings.Join(strings.Fields(out), " "), "Include SKIP", "Effective settings SKIP", manual+":1:")
+
+	writeFile(t, manual, "Include config.d/hostdb.generated\nMatch host\n", 0600)
+	out, _, err = run(t, dir, cli, "check")
+	if err == nil {
+		t.Fatal("check accepted a malformed Match condition")
+	}
+	assertContains(t, out, "FAIL", manual+":2: missing argument for Match host")
+}
+
 func TestCLIInventoryAndSSH(t *testing.T) {
 	dir, db, cli := fixture(t)
 	runCLI := func(args ...string) string { return mustRun(t, dir, cli, args...) }
