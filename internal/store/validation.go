@@ -17,7 +17,7 @@ var (
 	addressPattern = regexp.MustCompile("^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 	zonePattern    = regexp.MustCompile("^[A-Za-z0-9_.-]+$")
 	userPattern    = regexp.MustCompile("^[A-Za-z0-9_][A-Za-z0-9_.@-]*[$]?$")
-	groupPattern   = regexp.MustCompile("^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+	groupPattern   = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
 	optionPattern  = regexp.MustCompile("^[A-Za-z][A-Za-z0-9]*$")
 )
 
@@ -60,8 +60,11 @@ func Port(port int) error {
 }
 
 func GroupName(name string) error {
-	if len(name) > 253 || !groupPattern.MatchString(name) || name == "all" || name == "ungrouped" || name == "_meta" {
-		return fmt.Errorf("invalid or reserved Ansible group name %q", name)
+	if name == "all" || name == "ungrouped" || name == "_meta" {
+		return fmt.Errorf("reserved Ansible group name %q", name)
+	}
+	if len(name) > 253 || !groupPattern.MatchString(name) {
+		return fmt.Errorf("invalid Ansible group name %q (use up to 253 ASCII letters, digits or underscores, starting with a letter or underscore)", name)
 	}
 	return nil
 }

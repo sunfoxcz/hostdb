@@ -162,7 +162,9 @@ A group can have multiple parents, and a host can be a direct member of multiple
 
 `host list --group NAME` includes direct members and members of descendant groups. Each host is listed once, including disabled hosts. `--group all` lists every host, and `--group ungrouped` lists hosts with no group memberships. The filter works with table, JSON, and name output.
 
-Group names can contain letters, digits, underscores, dots, and hyphens. Names that match `[A-Za-z_][A-Za-z0-9_]*` also work with Ansible configurations that rewrite invalid identifiers. Inventory creates `all` and `ungrouped` automatically and reserves `_meta` for metadata. A stored group name must differ from every canonical host name and SSH alias, including those of disabled hosts. This rule also applies to imports.
+Group names must match `^[A-Za-z_][A-Za-z0-9_]*$` and be at most 253 characters long. Start with an ASCII letter or underscore, then use ASCII letters, digits, or underscores. These rules also apply to INI imports. Inventory creates `all` and `ungrouped` automatically and reserves `_meta` for metadata. A stored group name must differ from every canonical host name and SSH alias, including those of disabled hosts.
+
+Run `hostdb check --database-only` to find invalid names in existing databases. Hostdb keeps those names until you rename them explicitly, for example with `hostdb group rename mysql-servers mysql_servers`. Update matching `group_vars` paths and playbook references at the same time.
 
 ## OpenSSH
 

@@ -199,7 +199,8 @@ func TestCLICheckReport(t *testing.T) {
 	db, err := sql.Open("sqlite", path)
 	need(t, err)
 	t.Cleanup(func() { db.Close() })
-	_, err = db.Exec("INSERT INTO groups(name) VALUES ('bad group'), ('other bad group')")
+	// Older versions accepted hyphens in group names.
+	_, err = db.Exec("INSERT INTO groups(name) VALUES ('mysql-servers'), ('postgres-servers')")
 	need(t, err)
 	need(t, db.Close())
 	out, _, err = run(t, dir, cli, "check")
@@ -207,8 +208,12 @@ func TestCLICheckReport(t *testing.T) {
 		t.Fatalf("check accepted invalid group names: %q", out)
 	}
 	database, rest, _ := strings.Cut(out, "\n\nTools\n")
-	assertContains(t, database, "Integrity and data", "FAIL", `group "bad group"`, `group "other bad group"`)
+	assertContains(t, database, "Integrity and data", "FAIL", `group "mysql-servers"`, `group "postgres-servers"`)
 	assertContains(t, rest, "SSH configuration\nCHECK", "Generated config", "run hostdb ssh sync")
+
+	mustRun(t, dir, cli, "group", "rename", "mysql-servers", "mysql_servers")
+	mustRun(t, dir, cli, "group", "rename", "postgres-servers", "postgres_servers")
+	mustRun(t, dir, cli, "check", "--database-only")
 }
 
 func TestCLIInventoryAndSSH(t *testing.T) {
@@ -407,6 +412,30 @@ func TestCLIHostListGroup(t *testing.T) {
 	assertContains(t, runCLI("__completeNoDesc", "host", "list", "--group", "un"), "ungrouped")
 }
 
+func TestCLIGroupNameValidation(t *testing.T) {
+	dir, _, cli := fixture(t)
+	mustRun(t, dir, cli, "init")
+	mustRun(t, dir, cli, "group", "add", "_DB2")
+	ini := filepath.Join(dir, "inventory.ini")
+	writeFile(t, ini, "[db:children]\nmysql-servers\n", 0600)
+	for _, args := range [][]string{
+		{"group", "add", "mysql-servers"},
+		{"group", "add", "db.prod"},
+		{"group", "add", "2db"},
+		{"group", "rename", "_DB2", "mysql-servers"},
+		{"import", "ansible-ini", ini},
+	} {
+		out, stderr, err := run(t, dir, cli, args...)
+		if err == nil || out != "" {
+			t.Fatalf("expected %v to fail without stdout, got %q, %v", args, out, err)
+		}
+		assertContains(t, stderr, "invalid Ansible group name", "starting with a letter or underscore")
+	}
+	if got := mustRun(t, dir, cli, "group", "list", "--format", "names"); got != "_DB2\n" {
+		t.Fatalf("unexpected groups after rejected commands: %q", got)
+	}
+}
+
 func TestCLIGroupRename(t *testing.T) {
 	dir, _, cli := fixture(t)
 	runCLI := func(args ...string) string { return mustRun(t, dir, cli, args...) }
@@ -425,10 +454,10 @@ func TestCLIGroupRename(t *testing.T) {
 	}{
 		{"missing", "green", `group "missing" not found`},
 		{"blue", "workers", "UNIQUE constraint failed: groups.name"},
-		{"blue", "bad name", "invalid or reserved Ansible group name"},
-		{"blue", "all", "invalid or reserved Ansible group name"},
-		{"blue", "ungrouped", "invalid or reserved Ansible group name"},
-		{"blue", "_meta", "invalid or reserved Ansible group name"},
+		{"blue", "bad name", "invalid Ansible group name"},
+		{"blue", "all", "reserved Ansible group name"},
+		{"blue", "ungrouped", "reserved Ansible group name"},
+		{"blue", "_meta", "reserved Ansible group name"},
 	} {
 		out, stderr, err := run(t, dir, cli, "group", "rename", tc.from, tc.to)
 		if err == nil || out != "" || !strings.Contains(stderr, tc.message) {
@@ -516,7 +545,7 @@ func TestGroupNameConflicts(t *testing.T) {
 	dir, _, cli := fixture(t)
 	runCLI := func(args ...string) string { return mustRun(t, dir, cli, args...) }
 	runCLI("init")
-	runCLI("host", "add", "db-node", "--disabled", "--ssh-alias", "db-ssh", "--hostname", "db_servers")
+	runCLI("host", "add", "db_node", "--disabled", "--ssh-alias", "db_ssh", "--hostname", "db_servers")
 	runCLI("group", "add", "db_servers")
 	ini := filepath.Join(dir, "inventory.ini")
 	ssh := filepath.Join(dir, "config")
@@ -528,13 +557,13 @@ func TestGroupNameConflicts(t *testing.T) {
 		want string
 	}{
 		{[]string{"host", "add", "db_servers"}, "host name already used as group name"},
-		{[]string{"host", "rename", "db-node", "db_servers"}, "host name already used as group name"},
-		{[]string{"host", "alias", "add", "db-node", "db_servers"}, "SSH alias already used as group name"},
+		{[]string{"host", "rename", "db_node", "db_servers"}, "host name already used as group name"},
+		{[]string{"host", "alias", "add", "db_node", "db_servers"}, "SSH alias already used as group name"},
 		{[]string{"host", "add", "new-node", "--ssh-alias", "db_servers"}, "SSH alias already used as group name"},
-		{[]string{"group", "add", "db-node"}, "group name already used as canonical host name"},
-		{[]string{"group", "add", "db-ssh"}, "group name already used as SSH alias"},
-		{[]string{"group", "rename", "db_servers", "db-node"}, "group name already used as canonical host name"},
-		{[]string{"group", "rename", "db_servers", "db-ssh"}, "group name already used as SSH alias"},
+		{[]string{"group", "add", "db_node"}, "group name already used as canonical host name"},
+		{[]string{"group", "add", "db_ssh"}, "group name already used as SSH alias"},
+		{[]string{"group", "rename", "db_servers", "db_node"}, "group name already used as canonical host name"},
+		{[]string{"group", "rename", "db_servers", "db_ssh"}, "group name already used as SSH alias"},
 		{[]string{"import", "ansible-ini", ini}, "host name already used as group name"},
 		{[]string{"import", "ssh-config", ssh}, "SSH alias already used as group name"},
 		{[]string{"import", "ssh-config", ssh, "--dry-run"}, "SSH alias already used as group name"},
@@ -544,13 +573,13 @@ func TestGroupNameConflicts(t *testing.T) {
 			t.Errorf("%v: expected %q on stderr, got stdout %q, stderr %q, error %v", tc.args, tc.want, out, stderr, err)
 		}
 	}
-	if got := runCLI("host", "list", "--format", "names"); got != "db-node\n" {
+	if got := runCLI("host", "list", "--format", "names"); got != "db_node\n" {
 		t.Errorf("unexpected hosts after rejected commands: %q", got)
 	}
 	if got := runCLI("group", "list", "--format", "names"); got != "db_servers\n" {
 		t.Errorf("unexpected groups after rejected commands: %q", got)
 	}
-	assertContains(t, runCLI("host", "show", "db-node"), "SSH aliases: db-ssh\n")
+	assertContains(t, runCLI("host", "show", "db_node"), "SSH aliases: db_ssh\n")
 	runCLI("check", "--database-only")
 }
 
